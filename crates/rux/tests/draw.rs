@@ -599,6 +599,32 @@ fn every_daw_mark_draws_in_both_themes_on_both_screens() {
     }
 }
 
+/// The Sequencer View's marks (`task-2846`), each drawn bare at 24 and 13 points, flipped (rotate left is the
+/// rotate mark turned half way round), and as the glyph of a tiny and a small round button, the two sizes the
+/// view's pattern bar uses, so the atlas rasterises every one of them with assertions on.
+fn every_sequencer_mark(rux: &mut rux::Rux<'_>) {
+    for (index, icon) in Icon::SEQUENCER.iter().enumerate() {
+        let x = 20.0 + index as f32 * 40.0;
+        rux.mark(Mark::new(*icon, 24.0), egui::pos2(x, 20.0), rux.theme().ink.i500);
+        rux.mark(Mark::new(*icon, 13.0).stroke(icon.stroke()), egui::pos2(x, 56.0), rux.theme().ink.i500);
+        rux.mark(Mark::new(*icon, 13.0).flipped(), egui::pos2(x, 76.0), rux.theme().ink.i500);
+        for (row, size) in [(0.0, IconButtonSize::Tiny), (36.0, IconButtonSize::Small)] {
+            let button = IconButton::new(*icon, icon.name()).size(size);
+            let want = button.measure(rux);
+            button.show(rux, Rect::from_min_size(egui::pos2(x - 12.0, 96.0 + row), want));
+        }
+    }
+}
+
+#[test]
+fn every_sequencer_mark_draws_in_both_themes_on_both_screens() {
+    for theme in ["dark-neumorphic", "light-neumorphic", "dark-glass"] {
+        for screen in [desktop(), phone()] {
+            drawn(screen, theme, every_sequencer_mark);
+        }
+    }
+}
+
 /// The Agent-Tasks design's parts (`task-2241`): the view switch with and without its words, the sprint ring,
 /// the search well, a lane of each kind, a card with each of its round buttons, the chip button, the round tick
 /// box, a chip select open and shut, the small pill switch and the round action button.

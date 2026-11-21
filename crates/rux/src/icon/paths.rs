@@ -177,6 +177,21 @@ pub enum Icon {
     Wave,
     Scene,
     Follow,
+    // The Sequencer View's marks (`task-2846`, Chordical): the view itself, the step lanes, the row tools and
+    // audition. Drawn here in the same 24 point grid and stroke as the DAW set, from straight lines, rectangles and
+    // circles only, so each reads at 13 points.
+    Steps,
+    Lanes,
+    Dice,
+    Euclid,
+    Rotate,
+    Fill,
+    Reverse,
+    Double,
+    Halve,
+    Burn,
+    Audition,
+    Piano,
 }
 
 impl Icon {
@@ -273,9 +288,34 @@ impl Icon {
         Icon::Follow,
     ];
 
-    /// Every mark the library can draw: the reference's, the Agent-Chat design's, the Editing code design's, the Settings design's and the DAW set.
+    /// The Sequencer View's marks (`task-2846`): `Steps` names the view, `Lanes` opens the step lanes, `Audition`
+    /// plays a step as it is turned on, `Piano` opens the piano roll, and the rest are the row tools. `Rotate` points
+    /// right; `Mark::flipped` gives rotate left. Not `SbIcon`'s, so not in [`Icon::ALL`].
+    pub const SEQUENCER: &'static [Icon] = &[
+        Icon::Steps,
+        Icon::Lanes,
+        Icon::Dice,
+        Icon::Euclid,
+        Icon::Rotate,
+        Icon::Fill,
+        Icon::Reverse,
+        Icon::Double,
+        Icon::Halve,
+        Icon::Burn,
+        Icon::Audition,
+        Icon::Piano,
+    ];
+
+    /// Every mark the library can draw: the reference's, the Agent-Chat design's, the Editing code design's, the Settings design's, the DAW set and the Sequencer set.
     pub fn every() -> impl Iterator<Item = Icon> {
-        Icon::ALL.iter().chain(Icon::CHAT).chain(Icon::WINDOW).chain(Icon::SETTINGS).chain(Icon::DAW).copied()
+        Icon::ALL
+            .iter()
+            .chain(Icon::CHAT)
+            .chain(Icon::WINDOW)
+            .chain(Icon::SETTINGS)
+            .chain(Icon::DAW)
+            .chain(Icon::SEQUENCER)
+            .copied()
     }
 
     /// The `stroke-width` the mark's own drawing sets, in viewBox units.
@@ -377,6 +417,18 @@ impl Icon {
             Icon::Wave => "wave",
             Icon::Scene => "scene",
             Icon::Follow => "follow",
+            Icon::Steps => "steps",
+            Icon::Lanes => "lanes",
+            Icon::Dice => "dice",
+            Icon::Euclid => "euclid",
+            Icon::Rotate => "rotate",
+            Icon::Fill => "fill",
+            Icon::Reverse => "reverse",
+            Icon::Double => "double",
+            Icon::Halve => "halve",
+            Icon::Burn => "burn",
+            Icon::Audition => "audition",
+            Icon::Piano => "piano",
         }
     }
 
@@ -562,6 +614,18 @@ impl Icon {
             Icon::Wave => const { &[p("M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4")] },
             Icon::Scene => const { &[rect(2.5, 4.0, 5.0, 5.0, 1.0), rect(9.5, 4.0, 5.0, 5.0, 1.0), rect(16.5, 4.0, 5.0, 5.0, 1.0), Part::filled(Shape::Path("M9.5 14l6.5 4-6.5 4z"))] },
             Icon::Follow => const { &[p("M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h4"), p("M10 12h11M17 8l4 4-4 4")] },
+            Icon::Steps => const { &[filled_rect(2.5, 6.5, 5.0, 11.0, 1.0), rect(9.5, 6.5, 5.0, 11.0, 1.0), filled_rect(16.5, 6.5, 5.0, 11.0, 1.0)] },
+            Icon::Lanes => const { &[p("M3 20.5h18"), p("M6 17V11M10 17V6M14 17V13M18 17V8")] },
+            Icon::Dice => const { &[rect(4.0, 4.0, 16.0, 16.0, 3.0), dot(8.5, 8.5, 1.3), dot(12.0, 12.0, 1.3), dot(15.5, 15.5, 1.3)] },
+            Icon::Euclid => const { &[dot(12.0, 4.0, 2.1), dot(17.66, 6.34, 0.9), dot(20.0, 12.0, 0.9), dot(17.66, 17.66, 2.1), dot(12.0, 20.0, 0.9), dot(6.34, 17.66, 0.9), dot(4.0, 12.0, 2.1), dot(6.34, 6.34, 0.9)] },
+            Icon::Rotate => const { &[p("M4 7.5h15M15.5 4l3.5 3.5-3.5 3.5"), rect(3.5, 13.5, 4.5, 6.0, 1.0), rect(9.75, 13.5, 4.5, 6.0, 1.0), filled_rect(16.0, 13.5, 4.5, 6.0, 1.0)] },
+            Icon::Fill => const { &[p("M12 3v7M8.5 6.5L12 10l3.5-3.5"), filled_rect(3.0, 14.0, 4.0, 6.0, 1.0), rect(10.0, 14.0, 4.0, 6.0, 1.0), filled_rect(17.0, 14.0, 4.0, 6.0, 1.0)] },
+            Icon::Reverse => const { &[p("M4 8h16M16.5 4.5L20 8l-3.5 3.5"), p("M20 16H4M7.5 12.5L4 16l3.5 3.5")] },
+            Icon::Double => const { &[rect(2.5, 7.0, 8.5, 10.0, 1.5), rect(13.0, 7.0, 8.5, 10.0, 1.5), p("M17.25 10v4M15.25 12h4")] },
+            Icon::Halve => const { &[rect(3.0, 7.0, 18.0, 10.0, 1.5), p("M12 4v16")] },
+            Icon::Burn => const { &[rect(2.5, 8.0, 4.5, 8.0, 1.0), p("M10 12h4.5M12.5 9.5L15 12l-2.5 2.5"), filled_rect(17.0, 8.0, 4.5, 8.0, 1.0)] },
+            Icon::Audition => const { &[p("M4 9.5h3.5L12 5.5v13l-4.5-4H4z"), p("M15.5 9.5l1.5 2.5-1.5 2.5M18.5 7.5l2.5 4.5-2.5 4.5")] },
+            Icon::Piano => const { &[rect(3.0, 4.0, 18.0, 16.0, 1.5), filled_rect(7.5, 4.0, 3.0, 9.0, 0.5), filled_rect(13.5, 4.0, 3.0, 9.0, 0.5), p("M9 13v7M15 13v7")] },
         }
     }
 }

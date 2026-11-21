@@ -1,7 +1,7 @@
 # Icons
 
-rux draws 76 marks. Thirty seven are the AI Studio `SbIcon` set, eight came with the Agent-Chat design,
-fifteen with the Editing code design, three with the Settings design and thirteen with the DAW set. Every mark's SVG path data is
+rux draws 88 marks. Thirty seven are the AI Studio `SbIcon` set, eight came with the Agent-Chat design,
+fifteen with the Editing code design, three with the Settings design, thirteen with the DAW set and twelve with the Sequencer set. Every mark's SVG path data is
 copied exactly from its source.
 
 Storybook: **Foundations → Icons**. The sheet draws every mark at 24 points and again at 13 points, the
@@ -43,8 +43,9 @@ Most components take an `Icon` directly: `Button::icon`, `IconButton::new`, `Chi
 | `Icon::WINDOW` | 15: `Project`, `Document`, `Git`, `Realm`, `Bubble`, `Board`, `Database`, `Bug`, `RunTile`, `Terminal`, `Letters`, `Lines`, `Halves`, `Eye`, `Start` | the Editing code page of the design canvas: the rail, the text options, the three view modes and the run triangle (task-2241) |
 | `Icon::SETTINGS` | 3: `Palette`, `Puzzle`, `Plug` | the Settings page of the design canvas (task-2246) |
 | `Icon::DAW` | 13: `Stop`, `Record`, `Loop`, `Metronome`, `Mute`, `Solo`, `Arm`, `Fold`, `Warp`, `Midi`, `Wave`, `Scene`, `Follow` | transport and mixer marks for a digital audio workstation, drawn in the same 24 point grid at the default stroke (task-2344) |
+| `Icon::SEQUENCER` | 12: `Steps`, `Lanes`, `Dice`, `Euclid`, `Rotate`, `Fill`, `Reverse`, `Double`, `Halve`, `Burn`, `Audition`, `Piano` | the marks of Chordical's Sequencer View: the view, its step lanes, audition, the piano roll and the row tools. Drawn in the same grid and stroke from straight lines, rectangles and circles only. `Rotate` points right, and `Mark::flipped` gives rotate left (task-2846) |
 
-`Icon::every()` walks all five sets. `icon.name()` answers the name the sheet prints, and `Icon::named(name)` finds a mark by that name. `Icon::ALL` stays
+`Icon::every()` walks all six sets. `icon.name()` answers the name the sheet prints, and `Icon::named(name)` finds a mark by that name. `Icon::ALL` stays
 exactly `SbIcon`'s set, and `tests/reference.rs` checks every name in it against the source.
 
 ## How a mark is drawn
