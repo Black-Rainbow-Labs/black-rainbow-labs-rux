@@ -124,6 +124,10 @@ rasterisation and no upload at all. `docs/architecture.md` has the table of what
   GPU's top left rule. A change to either renderer keeps them within the numbers those tests assert.
 - **A deterministic `Canvases` never composes**, so screenshot tests in rux and in Unluminous draw with the
   canvas, and the pictures accepted on each platform do not move when the composer does.
+- **A composed layer is one texture where it can be (task-2960).** Sprites are packed into shared pages by
+  `render/atlas.rs`, and a fill in a composed layer samples its page's white square, so `egui` merges the layer
+  into one draw call. A new mesh in `compose.rs` keeps `egui`'s font texture with `WHITE_UV`, and
+  `share_a_page` moves it onto the page; a mesh that samples anything else must not use the font texture's id.
 
 ## The version of `vello_cpu` is epaint's, and `multithreading` stays off
 

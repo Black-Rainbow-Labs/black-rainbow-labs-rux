@@ -79,6 +79,16 @@ Steady state is no rasterisation and no upload at all. A layer the composer cann
 and is rasterised on its `Canvas` as before: glass, a translucent arc with round caps, a rounded clip something
 reaches into the corner of. `cost::Cost::fallbacks` counts those.
 
+**Sprites share pages, and so do the fills beside them (`task-2960`).** `egui` merges two meshes into one draw
+call only when they use the same texture and clip. With a texture for every sprite, a layer of raised keys was a
+draw call for every shadow and every fill, and Chordical's sheet music editor drew 154 a frame on an iPad7,1 whose
+GPU then missed 120 Hz. `render/atlas.rs` packs the sprites into 1024 pixel pages in rows, with two pixels of each
+sprite's own edge copied round it so the linear filter reads what clamp to edge read before. Every page has a
+white square at its top left corner, and a fill in a composed layer samples that square instead of `egui`'s font
+texture, so a layer whose sprites are on one page is one texture and one draw call. A sprite too big for a page
+keeps a texture of its own. A slot is reused once its sprite is forgotten, and an emptied page after the first is
+dropped.
+
 **The tests compare the two renderers directly.** `compose.rs` draws the same list both ways, the meshes through a
 small software rasteriser with a GPU's top left rule, and asserts the difference: shadows within 4 units a
 channel, a carved well within 6, and a whole surface to a mean of 0.1. **A deterministic `Canvases` never

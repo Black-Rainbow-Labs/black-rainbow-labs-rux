@@ -13,6 +13,7 @@
 
 mod canvas;
 mod chrome;
+mod atlas;
 pub mod compose;
 mod decor;
 pub mod cost;

@@ -36,6 +36,7 @@ use vello_cpu::{
     RenderSettings, Resources,
 };
 
+use super::atlas::{extrude, Packer, Slot, PAD, PAGE, WHITE, WHITE_AT};
 use super::decor::{Corners, Decor, Fill};
 
 /// How many pixels of constant edge a sprite keeps between its corners, to be stretched.
@@ -71,9 +72,19 @@ enum Key {
     },
 }
 
-/// One rasterised sprite: its texture, how big it is, and where the stretchable band is in it.
+/// One rasterised sprite: the texture it is in, where it is there, how big it is, and where the stretchable band
+/// is in it.
 struct Sprite {
-    texture: egui::TextureHandle,
+    /// The page it is packed into, or its own texture when it is too big for a page.
+    texture: egui::TextureId,
+    /// Its own texture, kept alive while the sprite is, when it is not on a page.
+    own: Option<egui::TextureHandle>,
+    /// The page's index in [`Sprites::pages`] and the slot it holds there, when it is on a page.
+    placed: Option<(usize, Slot)>,
+    /// The picture's top left corner in its texture, in pixels.
+    origin: [u32; 2],
+    /// The size of the texture it is in, in pixels.
+    extent: [u32; 2],
     /// The picture's size in pixels.
     size: [u32; 2],
     /// Pixels from each side of the picture to the band, along each axis: left, top, right, bottom. A side
@@ -87,9 +98,25 @@ struct Sprite {
     pixels: Vec<Color32>,
 }
 
-/// Every sprite the window has made, and the context that rasterises them.
+/// One shared texture sprites are packed into (`task-2960`), and which parts of it are taken.
+struct Page {
+    texture: egui::TextureHandle,
+    packer: Packer,
+    /// The whole page's pixels, kept in a test for the same reason as [`Sprite::pixels`].
+    #[cfg(test)]
+    pixels: Vec<Color32>,
+}
+
+/// Where a sprite's picture went: its texture, its own handle if it has one, its slot, its corner and the
+/// texture's size.
+type Stored = (egui::TextureId, Option<egui::TextureHandle>, Option<(usize, Slot)>, [u32; 2], [u32; 2]);
+
+/// Every sprite the window has made, the pages they are packed into, and the context that rasterises them.
 pub struct Sprites {
     by_key: HashMap<Key, Sprite>,
+    /// The pages, by index. A page emptied by [`Sprites::tidy`] is dropped, except the first, which is kept so
+    /// a layer drawn every frame does not make a new texture after a quiet spell.
+    pages: Vec<Option<Page>>,
     context: RenderContext,
     resources: Resources,
     frame: u64,
@@ -99,6 +126,7 @@ impl std::fmt::Debug for Sprites {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.debug_struct("Sprites")
             .field("sprites", &self.by_key.len())
+            .field("pages", &self.pages.iter().flatten().count())
             .finish()
     }
 }
@@ -115,29 +143,60 @@ impl Sprites {
     pub fn new(settings: RenderSettings) -> Self {
         Self {
             by_key: HashMap::new(),
+            pages: Vec::new(),
             context: RenderContext::new_with(1, 1, settings),
             resources: Resources::default(),
             frame: 0,
         }
     }
 
-    /// How many sprites are kept and how many pixels they hold, for a measurement pass.
+    /// How many sprites are kept and how many pixels of texture they take, for a measurement pass: every page
+    /// whole, and every sprite too big for a page.
     pub fn footprint(&self) -> (usize, usize) {
-        let pixels = self
+        let pages = self.pages.iter().flatten().count() * (PAGE * PAGE) as usize;
+        let own: usize = self
             .by_key
             .values()
+            .filter(|sprite| sprite.own.is_some())
             .map(|sprite| (sprite.size[0] * sprite.size[1]) as usize)
             .sum();
-        (self.by_key.len(), pixels)
+        (self.by_key.len(), pages + own)
     }
 
     /// Forget the sprites not drawn for [`super::canvas::KEEP_UNUSED`]. Called once a frame.
     pub fn tidy(&mut self) {
         let frame = self.frame;
-        self.by_key.retain(|_, sprite| {
+        self.forget(|sprite| {
             sprite.used == frame || sprite.used_at.elapsed() < super::canvas::KEEP_UNUSED
         });
         self.frame = self.frame.wrapping_add(1);
+    }
+
+    /// Forget every sprite `keep` answers false for, give its slot back to its page, and drop every page after
+    /// the first that has nothing left on it.
+    ///
+    /// @param keep - whether a sprite stays
+    fn forget(&mut self, keep: impl Fn(&Sprite) -> bool) {
+        let pages = &mut self.pages;
+        self.by_key.retain(|_, sprite| {
+            let stays = keep(sprite);
+            if let (false, Some((index, slot))) = (stays, sprite.placed) {
+                if let Some(Some(page)) = pages.get_mut(index) {
+                    page.packer.release(slot);
+                }
+            }
+            stays
+        });
+        for page in self.pages.iter_mut().skip(1) {
+            if page.as_ref().is_some_and(|page| page.packer.is_empty()) {
+                *page = None;
+            }
+        }
+    }
+
+    /// Whether `texture` is one of the pages, so a fill can sample its white square.
+    fn is_page(&self, texture: egui::TextureId) -> bool {
+        self.pages.iter().flatten().any(|page| page.texture.id() == texture)
     }
 
     /// The sprite for `key`, rasterised now if it has not been yet.
@@ -153,16 +212,15 @@ impl Sprites {
             super::cost::rasterised(started, u64::from(size[0]) * u64::from(size[1]));
             #[cfg(test)]
             let kept = pixels.clone();
-            let image = egui::ColorImage::new([size[0] as usize, size[1] as usize], pixels);
-            let texture = ctx.load_texture(
-                format!("rux-sprite-{key:?}"),
-                image,
-                egui::TextureOptions::LINEAR,
-            );
+            let (texture, own, placed, origin, extent) = self.store(ctx, key, size, pixels);
             self.by_key.insert(
                 key,
                 Sprite {
                     texture,
+                    own,
+                    placed,
+                    origin,
+                    extent,
                     size,
                     fixed,
                     used: frame,
@@ -176,6 +234,59 @@ impl Sprites {
         sprite.used = frame;
         sprite.used_at = std::time::Instant::now();
         sprite
+    }
+
+    /// Put a sprite's picture on the first page with room for it, on a new page when none has, or in a texture
+    /// of its own when it is too big for a page.
+    ///
+    /// @param ctx - the context the texture is uploaded through
+    /// @param key - what the sprite is, which names a texture of its own
+    /// @param size - the picture's width and height
+    /// @param pixels - the picture
+    fn store(&mut self, ctx: &egui::Context, key: Key, size: [u32; 2], pixels: Vec<Color32>) -> Stored {
+        let padded = size.map(|side| side + 2 * PAD);
+        if !Packer::fits(padded[0], padded[1]) {
+            let image = egui::ColorImage::new([size[0] as usize, size[1] as usize], pixels);
+            let texture = ctx.load_texture(format!("rux-sprite-{key:?}"), image, egui::TextureOptions::LINEAR);
+            return (texture.id(), Some(texture), None, [0, 0], size);
+        }
+        let found = self.pages.iter_mut().enumerate().find_map(|(index, page)| {
+            let slot = page.as_mut()?.packer.place(padded[0], padded[1])?;
+            Some((index, slot))
+        });
+        let (index, slot) = found.unwrap_or_else(|| {
+            let index = self.new_page(ctx);
+            let page = self.pages[index].as_mut().expect("it was just made");
+            (index, page.packer.place(padded[0], padded[1]).expect("an empty page holds anything that fits"))
+        });
+        let page = self.pages[index].as_mut().expect("a page with a slot is kept");
+        upload(page, slot, size, &pixels);
+        (page.texture.id(), None, Some((index, slot)), [slot.x + PAD, slot.y + PAD], [PAGE, PAGE])
+    }
+
+    /// Make an empty page with its white square, in the first index not in use, and answer that index.
+    fn new_page(&mut self, ctx: &egui::Context) -> usize {
+        let index = self.pages.iter().position(Option::is_none).unwrap_or(self.pages.len());
+        let side = PAGE as usize;
+        let mut pixels = vec![Color32::TRANSPARENT; side * side];
+        for y in 0..WHITE as usize {
+            pixels[y * side..y * side + WHITE as usize].fill(Color32::WHITE);
+        }
+        #[cfg(test)]
+        let kept = pixels.clone();
+        let image = egui::ColorImage::new([side, side], pixels);
+        let texture = ctx.load_texture(format!("rux-sprites-{index}"), image, egui::TextureOptions::LINEAR);
+        let page = Page {
+            texture,
+            packer: Packer::new(),
+            #[cfg(test)]
+            pixels: kept,
+        };
+        match index == self.pages.len() {
+            true => self.pages.push(Some(page)),
+            false => self.pages[index] = Some(page),
+        }
+        index
     }
 
     /// Draw a sprite's shape in white, and answer its size, where its band is, and its pixels.
@@ -302,6 +413,25 @@ impl Sprites {
     }
 }
 
+/// Copy a sprite's picture, with its edge copied round it, into its slot on a page.
+///
+/// @param page - the page the slot is on
+/// @param slot - where it goes
+/// @param size - the picture's width and height
+/// @param pixels - the picture
+fn upload(page: &mut Page, slot: Slot, size: [u32; 2], pixels: &[Color32]) {
+    let padded = size.map(|side| side + 2 * PAD);
+    let image = extrude(pixels, size);
+    #[cfg(test)]
+    for row in 0..padded[1] {
+        let from = (row * padded[0]) as usize;
+        let to = ((slot.y + row) * PAGE + slot.x) as usize;
+        page.pixels[to..to + padded[0] as usize].copy_from_slice(&image[from..from + padded[0] as usize]);
+    }
+    let image = egui::ColorImage::new([padded[0] as usize, padded[1] as usize], image);
+    page.texture.set_partial([slot.x as usize, slot.y as usize], image, egui::TextureOptions::LINEAR);
+}
+
 /// How far past a blurred rectangle's edge its blur reaches, in whole pixels: three deviations, past which
 /// a Gaussian is under a third of a percent.
 fn reach(deviation: f64) -> u32 {
@@ -332,7 +462,7 @@ pub fn compose(
     area: Rect,
 ) -> Option<Vec<egui::Shape>> {
     let plan = plan(items)?;
-    let mut shapes = Vec::with_capacity(items.len());
+    let mut meshes = Vec::with_capacity(items.len());
     for step in plan {
         let mesh = match step.item {
             Decor::Rect {
@@ -393,10 +523,30 @@ pub fn compose(
             false => super::glass::clip_to_rect(&mesh, bound),
         };
         if !mesh.is_empty() {
-            shapes.push(egui::Shape::mesh(mesh));
+            meshes.push(mesh);
         }
     }
-    Some(shapes)
+    share_a_page(&mut meshes, |texture| sprites.is_page(texture));
+    Some(meshes.into_iter().map(egui::Shape::mesh).collect())
+}
+
+/// Give every fill in a layer the page of the shadow drawn before it, or of the first shadow when none is
+/// before it, sampling the page's white square, so a layer whose sprites share a page is one texture and
+/// `egui` merges it into one draw call (`task-2960`). A fill samples white either way, so its pixels do not
+/// change. A layer with no sprite on a page keeps `egui`'s font texture, which the text after it uses too.
+///
+/// @param meshes - the layer's meshes, in the order they are drawn
+/// @param is_page - whether a texture is one of the pages
+fn share_a_page(meshes: &mut [Mesh], is_page: impl Fn(egui::TextureId) -> bool) {
+    let mut page = meshes.iter().map(|mesh| mesh.texture_id).find(|texture| is_page(*texture));
+    for mesh in meshes {
+        if is_page(mesh.texture_id) {
+            page = Some(mesh.texture_id);
+        } else if let (Some(page), true) = (page, mesh.texture_id == egui::TextureId::default()) {
+            mesh.texture_id = page;
+            mesh.vertices.iter_mut().for_each(|vertex| vertex.uv = WHITE_AT);
+        }
+    }
 }
 
 /// One item to draw, with what the clips round it mean for it.
@@ -932,8 +1082,10 @@ fn inset_shadow(
 /// The quads that draw `sprite` over `target`: its corners at their own size, its edges stretched along them,
 /// and its middle stretched both ways when `middle`, tinted `colour`.
 fn nine_patch(sprite: &Sprite, target: Rect, scale: f32, colour: Color32, middle: bool) -> Mesh {
-    let mut mesh = Mesh::with_texture(sprite.texture.id());
+    let mut mesh = Mesh::with_texture(sprite.texture);
     let [width, height] = sprite.size.map(|side| side as f32);
+    let [x, y] = sprite.origin.map(|side| side as f32);
+    let [across, down] = sprite.extent.map(|side| side as f32);
     let [left, top, right, bottom] = sprite.fixed.map(|side| side as f32);
     // Where each column and row starts and ends, in the picture's pixels and on the screen.
     let columns = cuts(width, left, right, target.min.x, target.max.x, scale);
@@ -946,8 +1098,8 @@ fn nine_patch(sprite: &Sprite, target: Rect, scale: f32, colour: Color32, middle
             }
             let at = Rect::from_min_max(Pos2::new(*x0, *y0), Pos2::new(*x1, *y1));
             let uv = Rect::from_min_max(
-                Pos2::new(u0 / width, v0 / height),
-                Pos2::new(u1 / width, v1 / height),
+                Pos2::new((x + u0) / across, (y + v0) / down),
+                Pos2::new((x + u1) / across, (y + v1) / down),
             );
             if at.width() > 0.0 && at.height() > 0.0 {
                 mesh.add_rect_with_uv(at, uv, colour);
@@ -1180,11 +1332,15 @@ mod tests {
             (rect.height() * scale).round() as usize,
         ];
         let mut out = vec![[0.0f32; 4]; size[0] * size[1]];
-        let textures: HashMap<egui::TextureId, &Sprite> = sprites
+        let mut textures: HashMap<egui::TextureId, (&[Color32], [u32; 2])> = sprites
             .by_key
             .values()
-            .map(|sprite| (sprite.texture.id(), sprite))
+            .filter(|sprite| sprite.own.is_some())
+            .map(|sprite| (sprite.texture, (sprite.pixels.as_slice(), sprite.size)))
             .collect();
+        for page in sprites.pages.iter().flatten() {
+            textures.insert(page.texture.id(), (page.pixels.as_slice(), [PAGE, PAGE]));
+        }
         for shape in shapes {
             let egui::Shape::Mesh(mesh) = shape else {
                 panic!("compose answers meshes")
@@ -1245,14 +1401,14 @@ mod tests {
                         });
                         let sampled = match texture {
                             None => [1.0; 4],
-                            Some(sprite) => {
+                            Some((pixels, size)) => {
                                 let u = (0..3).map(|i| w[i] * v[i].uv.x).sum::<f32>()
-                                    * sprite.size[0] as f32
+                                    * size[0] as f32
                                     - 0.5;
                                 let t = (0..3).map(|i| w[i] * v[i].uv.y).sum::<f32>()
-                                    * sprite.size[1] as f32
+                                    * size[1] as f32
                                     - 0.5;
-                                bilinear(&sprite.pixels, sprite.size, u, t)
+                                bilinear(pixels, *size, u, t)
                             }
                         };
                         let source: [f32; 4] = std::array::from_fn(|c| colour[c] * sampled[c]);
@@ -1407,6 +1563,72 @@ mod tests {
                 "largest {most} {worst}, mean {mean}"
             );
         }
+    }
+
+    /// A layer of raised keys and carved wells of different sizes, the editor dock's kind of layer, is drawn with
+    /// one texture from its first mesh to its last, so `egui` merges it into one draw call, and its picture is
+    /// still the canvas's with every sprite beside its neighbours on one page (`task-2960`).
+    #[test]
+    fn a_layer_of_surfaces_is_one_texture_and_still_the_canvas_s_picture() {
+        let theme = light();
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(520.0, 360.0));
+        let chrome = Chrome::recording();
+        let sizes = [vec2(60.0, 44.0), vec2(120.0, 44.0), vec2(200.0, 90.0), vec2(36.0, 36.0)];
+        for (index, size) in sizes.iter().enumerate() {
+            let at = pos2(30.0 + 120.0 * (index % 4) as f32, 30.0);
+            chrome.surface(Rect::from_min_size(at, *size), 10.0, theme.surface.s1, theme.elevation.raised);
+            let well = Rect::from_min_size(at + vec2(0.0, 180.0), *size);
+            chrome.surface(well, 10.0, theme.surface.s1, theme.elevation.pressed);
+        }
+        let items = chrome.take();
+        let ctx = egui::Context::default();
+        let mut sprites = pinned();
+        let shapes = compose(&ctx, &mut sprites, 2.0, &items, area).expect("surfaces are meshes");
+        let textures: std::collections::HashSet<_> = shapes
+            .iter()
+            .map(|shape| match shape {
+                egui::Shape::Mesh(mesh) => mesh.texture_id,
+                _ => panic!("compose answers meshes"),
+            })
+            .collect();
+        assert_eq!(textures.len(), 1, "one texture for the whole layer: {textures:?}");
+        assert!(sprites.by_key.len() > 4, "several sprites share the page");
+        let mut tessellator = egui::epaint::Tessellator::new(
+            2.0,
+            egui::epaint::TessellationOptions::default(),
+            [1, 1],
+            Vec::new(),
+        );
+        let clipped = shapes
+            .iter()
+            .cloned()
+            .map(|shape| egui::epaint::ClippedShape { clip_rect: area, shape })
+            .collect();
+        assert_eq!(tessellator.tessellate_shapes(clipped).len(), 1, "one draw call");
+        let ([width, _], canvas) = super::super::canvas::Canvas::picture(area, 2.0, &items);
+        let meshes = software(&shapes, &sprites, area, 2.0);
+        let (most, mean, worst) = difference_at(&canvas, &meshes, width);
+        assert!(most <= 96.0 && mean <= 0.1, "largest {most} {worst}, mean {mean}");
+    }
+
+    /// A sprite forgotten gives its slot back, and a page after the first with nothing left on it is dropped.
+    #[test]
+    fn a_forgotten_sprite_gives_its_slot_back() {
+        let ctx = egui::Context::default();
+        let mut sprites = pinned();
+        let outer = |radius: i32| Key::Outer { radius, deviation: 40, width: None, height: None };
+        // Enough sprites of about 90 pixels a side to fill one page and start a second.
+        for radius in 0..140 {
+            sprites.sprite(&ctx, outer(radius * 4));
+        }
+        assert!(sprites.pages.iter().flatten().count() >= 2, "{:?}", sprites);
+        let last = sprites.by_key[&outer(139 * 4)].placed.expect("on a page").0;
+        sprites.forget(|sprite| sprite.placed.is_some_and(|(page, _)| page != last));
+        assert!(sprites.pages[last].is_none(), "the emptied page is dropped");
+        sprites.forget(|_| false);
+        assert!(sprites.pages[0].as_ref().is_some_and(|page| page.packer.is_empty()), "the first page is kept");
+        let again = sprites.sprite(&ctx, outer(4)).placed.expect("on a page");
+        assert_eq!((again.0, again.1.x, again.1.y), (0, 0, WHITE), "an empty page starts at the top");
     }
 
     /// The axis of a nine patch is cut so its fixed ends keep their size on the screen.
