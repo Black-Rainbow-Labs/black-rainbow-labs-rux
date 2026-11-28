@@ -502,7 +502,10 @@ pub fn compose(
                 deviation,
                 colour,
                 inset: false,
-            } => outer_shadow(ctx, sprites, rect, radius, deviation, colour, scale),
+            } => {
+                let hidden = step.covered.map_or(Rect::NOTHING, |(surface, corners)| opaque_inside(surface, corners, scale));
+                outer_shadow(ctx, sprites, rect, radius, deviation, colour, scale, hidden)
+            }
             Decor::Shadow {
                 rect,
                 radius,
@@ -557,6 +560,9 @@ struct Step {
     cut: Option<Rect>,
     /// For an inset shadow, the carved surface it is cut to and that surface's corners.
     carved: Option<(Rect, Corners)>,
+    /// For an outer shadow under an opaque surface, the rounded rectangle of that surface, which hides
+    /// whatever of the shadow is inside it (`task-2972`).
+    covered: Option<(Rect, Corners)>,
 }
 
 /// Work out what each item needs from the clips round it, or `None` when a clip asks for something meshes
@@ -565,8 +571,8 @@ fn plan(items: &[Decor]) -> Option<Vec<Step>> {
     #[derive(Clone, Copy)]
     enum Open {
         /// A clip that only cuts a shadow from under the opaque surface drawn straight after it, which the
-        /// surface covers anyway. Nothing is cut.
-        Covered,
+        /// surface covers anyway. Nothing is cut, and the part of the shadow the surface hides is not drawn.
+        Covered(Rect, Corners),
         /// The inside of a carved surface, for its inset shadows.
         Carved(Rect, Corners),
         /// A rounded rectangle everything inside is cut to.
@@ -588,10 +594,8 @@ fn plan(items: &[Decor]) -> Option<Vec<Step>> {
                 outside: true,
                 ..
             } => {
-                if !covered_after(items, at, rect, corners) {
-                    return None;
-                }
-                open.push(Open::Covered);
+                let (surface, round) = covered_after(items, at, rect, corners)?;
+                open.push(Open::Covered(surface, round));
             }
             Decor::Clip {
                 rect,
@@ -613,9 +617,10 @@ fn plan(items: &[Decor]) -> Option<Vec<Step>> {
             drawn => {
                 let mut cut: Option<Rect> = None;
                 let mut carved = None;
+                let mut covered = None;
                 for clip in &open {
                     match *clip {
-                        Open::Covered => {}
+                        Open::Covered(surface, round) => covered = Some((surface, round)),
                         Open::Carved(rect, corners) => carved = Some((rect, corners)),
                         Open::General(rect, corners) => {
                             if reaches_a_corner(drawn.bounds(), rect, corners) {
@@ -632,6 +637,7 @@ fn plan(items: &[Decor]) -> Option<Vec<Step>> {
                     item: drawn,
                     cut: cut.filter(|bound| !bound.contains_rect(drawn.bounds())),
                     carved,
+                    covered: covered.filter(|_| matches!(drawn, Decor::Shadow { inset: false, .. })),
                 });
             }
         }
@@ -639,16 +645,17 @@ fn plan(items: &[Decor]) -> Option<Vec<Step>> {
     Some(steps)
 }
 
-/// Whether the clip opened at `at` cuts only shadows, closes, and is followed by an opaque surface that covers
-/// the clip's shape, which is what `Chrome::surface` records for an opaque raised surface. Unluminous's own
-/// raised surface puts a hairline a little larger than the surface first, which covers it as well.
-fn covered_after(items: &[Decor], at: usize, rect: Rect, corners: Corners) -> bool {
+/// The opaque surface, as its rectangle and corners, when the clip opened at `at` cuts only shadows, closes,
+/// and is followed by an opaque surface that covers the clip's shape, which is what `Chrome::surface` records
+/// for an opaque raised surface, or `None` otherwise. Unluminous's own raised surface puts a hairline a little
+/// larger than the surface first, which covers it as well, and is then the surface answered.
+fn covered_after(items: &[Decor], at: usize, rect: Rect, corners: Corners) -> Option<(Rect, Corners)> {
     let mut next = at + 1;
     while let Some(Decor::Shadow { inset: false, .. }) = items.get(next) {
         next += 1;
     }
     if items.get(next) != Some(&Decor::Unclip) {
-        return false;
+        return None;
     }
     let Some(Decor::Rect {
         rect: surface,
@@ -656,7 +663,7 @@ fn covered_after(items: &[Decor], at: usize, rect: Rect, corners: Corners) -> bo
         fill,
     }) = items.get(next + 1)
     else {
-        return false;
+        return None;
     };
     // A rounded rectangle grown by `grown` on every side covers the one inside it when no corner of it is
     // rounder than the inner corner grown by the same amount.
@@ -665,12 +672,35 @@ fn covered_after(items: &[Decor], at: usize, rect: Rect, corners: Corners) -> bo
         .min(surface.max.x - rect.max.x)
         .min(surface.max.y - rect.max.y);
     let fits = |outer: f32, inner: f32| outer <= inner + grown + 0.01;
-    fill.is_opaque()
+    let covers = fill.is_opaque()
         && grown >= -0.01
         && fits(round.nw, corners.nw)
         && fits(round.ne, corners.ne)
         && fits(round.se, corners.se)
-        && fits(round.sw, corners.sw)
+        && fits(round.sw, corners.sw);
+    covers.then_some((*surface, *round))
+}
+
+/// The largest rectangle that an opaque fill of this rounded rectangle paints at full colour everywhere:
+/// inside each corner's arc at 45 degrees, inside the half pixel feather `fill_mesh` puts round the edge, and
+/// half a pixel more for the chords the arcs are drawn with. A shadow under it can leave this part out and
+/// the picture is the same (`task-2972`).
+///
+/// @param surface - the opaque surface's rectangle
+/// @param corners - its corners' radii
+/// @param scale - pixels a point
+fn opaque_inside(surface: Rect, corners: Corners, scale: f32) -> Rect {
+    let rounded = 1.0 - std::f32::consts::FRAC_1_SQRT_2;
+    let margin = 1.0 / scale;
+    let inset = |a: f32, b: f32| a.max(b).max(0.0) * rounded + margin;
+    let rect = Rect::from_min_max(
+        Pos2::new(surface.min.x + inset(corners.nw, corners.sw), surface.min.y + inset(corners.nw, corners.ne)),
+        Pos2::new(surface.max.x - inset(corners.ne, corners.se), surface.max.y - inset(corners.sw, corners.se)),
+    );
+    match rect.is_positive() {
+        true => rect,
+        false => Rect::NOTHING,
+    }
 }
 
 /// Whether the clip opened at `at` holds nothing but inset shadows before it closes.
@@ -1001,7 +1031,9 @@ fn normals(outline: &[Pos2]) -> Vec<Vec2> {
         .collect()
 }
 
-/// An outer shadow as a nine patch.
+/// An outer shadow as a nine patch, leaving out the part of its middle inside `hidden`, which an opaque
+/// surface drawn after it covers (`task-2972`). `Rect::NOTHING` hides nothing.
+#[allow(clippy::too_many_arguments)]
 fn outer_shadow(
     ctx: &egui::Context,
     sprites: &mut Sprites,
@@ -1010,6 +1042,7 @@ fn outer_shadow(
     deviation: f32,
     colour: Color32,
     scale: f32,
+    hidden: Rect,
 ) -> Mesh {
     let most = rect.width().min(rect.height()) / 2.0;
     let (radius, deviation) = (
@@ -1028,7 +1061,7 @@ fn outer_shadow(
     let reach = reach(f64::from(deviation) / 4.0) as f32 / scale;
     let target = rect.expand(reach);
     let sprite = sprites.sprite(ctx, key);
-    nine_patch(sprite, target, scale, colour, true)
+    nine_patch(sprite, target, scale, colour, hidden)
 }
 
 /// An inset shadow, cut to the carved surface it is in, as a nine patch with no middle.
@@ -1076,12 +1109,13 @@ fn inset_shadow(
         height: (!stretched(surface.height())).then(|| quarter(surface.height() * scale)),
     };
     let sprite = sprites.sprite(ctx, key);
-    nine_patch(sprite, surface, scale, colour, false)
+    nine_patch(sprite, surface, scale, colour, Rect::EVERYTHING)
 }
 
 /// The quads that draw `sprite` over `target`: its corners at their own size, its edges stretched along them,
-/// and its middle stretched both ways when `middle`, tinted `colour`.
-fn nine_patch(sprite: &Sprite, target: Rect, scale: f32, colour: Color32, middle: bool) -> Mesh {
+/// and its middle stretched both ways, tinted `colour`. The part of the middle inside `hidden` is left out:
+/// `Rect::EVERYTHING` leaves out the whole middle, as an inset shadow has none, and `Rect::NOTHING` keeps it.
+fn nine_patch(sprite: &Sprite, target: Rect, scale: f32, colour: Color32, hidden: Rect) -> Mesh {
     let mut mesh = Mesh::with_texture(sprite.texture);
     let [width, height] = sprite.size.map(|side| side as f32);
     let [x, y] = sprite.origin.map(|side| side as f32);
@@ -1093,20 +1127,57 @@ fn nine_patch(sprite: &Sprite, target: Rect, scale: f32, colour: Color32, middle
     for (row, (v0, v1, y0, y1)) in rows.iter().enumerate() {
         for (column, (u0, u1, x0, x1)) in columns.iter().enumerate() {
             let centre = row == 1 && column == 1 && rows.len() == 3 && columns.len() == 3;
-            if centre && !middle {
-                continue;
-            }
             let at = Rect::from_min_max(Pos2::new(*x0, *y0), Pos2::new(*x1, *y1));
             let uv = Rect::from_min_max(
                 Pos2::new((x + u0) / across, (y + v0) / down),
                 Pos2::new((x + u1) / across, (y + v1) / down),
             );
-            if at.width() > 0.0 && at.height() > 0.0 {
-                mesh.add_rect_with_uv(at, uv, colour);
+            let pieces = match centre {
+                true => outside_of(at, hidden),
+                false => vec![at],
+            };
+            for piece in pieces {
+                if piece.width() > 0.0 && piece.height() > 0.0 {
+                    mesh.add_rect_with_uv(piece, uv_of(piece, at, uv), colour);
+                }
             }
         }
     }
     mesh
+}
+
+/// The parts of `rect` outside `hidden`, as at most four rectangles: a full width strip above and below it,
+/// and a strip each side between those.
+///
+/// @param rect - the rectangle to cut
+/// @param hidden - the part to leave out
+fn outside_of(rect: Rect, hidden: Rect) -> Vec<Rect> {
+    let inside = rect.intersect(hidden);
+    if !inside.is_positive() {
+        return vec![rect];
+    }
+    let strips = [
+        Rect::from_min_max(rect.min, Pos2::new(rect.max.x, inside.min.y)),
+        Rect::from_min_max(Pos2::new(rect.min.x, inside.max.y), rect.max),
+        Rect::from_min_max(Pos2::new(rect.min.x, inside.min.y), Pos2::new(inside.min.x, inside.max.y)),
+        Rect::from_min_max(Pos2::new(inside.max.x, inside.min.y), Pos2::new(rect.max.x, inside.max.y)),
+    ];
+    strips.into_iter().filter(|strip| strip.is_positive()).collect()
+}
+
+/// The texture coordinates of `piece`, a part of the quad `whole` that is drawn with `uv`, interpolated the
+/// way the GPU interpolates them across `whole`, so drawing the pieces samples what the whole quad did.
+///
+/// @param piece - the part of the quad
+/// @param whole - the quad on the screen
+/// @param uv - the quad's texture coordinates
+fn uv_of(piece: Rect, whole: Rect, uv: Rect) -> Rect {
+    let along = |at: Pos2| {
+        let x = if whole.width() > 0.0 { (at.x - whole.min.x) / whole.width() } else { 0.0 };
+        let y = if whole.height() > 0.0 { (at.y - whole.min.y) / whole.height() } else { 0.0 };
+        Pos2::new(uv.min.x + x * uv.width(), uv.min.y + y * uv.height())
+    };
+    Rect::from_min_max(along(piece.min), along(piece.max))
 }
 
 /// The pieces one axis of a nine patch is cut into: for each, where it starts and ends in the picture and on
@@ -1134,7 +1205,7 @@ fn cuts(
 mod tests {
     use super::*;
     use crate::render::Chrome;
-    use crate::theme::light;
+    use crate::theme::{light, Elevation, Shadow};
     use egui::{pos2, vec2};
 
     fn card() -> Rect {
@@ -1562,6 +1633,73 @@ mod tests {
                 most <= 96.0 && mean <= 0.1,
                 "largest {most} {worst}, mean {mean}"
             );
+        }
+    }
+
+    /// A raised opaque surface draws its shadows with no middle under the surface, and its picture is the one
+    /// drawn with each shadow's whole middle, and still the canvas's (`task-2972`: the Chordical editor on the
+    /// iPad7,1 spent its GPU time on the stretched middles under its keys). A shadow offset far enough to come
+    /// out from under the surface, and corners of different radii, are covered too.
+    #[test]
+    fn a_raised_opaque_surface_draws_no_shadow_under_itself() {
+        let theme = light();
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 300.0));
+        let offset = Elevation::of([Shadow::outer(0.0, 30.0, 12.0, Color32::from_black_alpha(90))]);
+        let cases: [(Vec2, Corners, Elevation); 5] = [
+            (vec2(300.0, 120.0), Corners::all(14.0), theme.elevation.raised),
+            (vec2(140.0, 36.0), Corners::all(18.0), theme.elevation.raised),
+            (vec2(60.0, 44.0), Corners { nw: 4.0, ne: 20.0, se: 0.0, sw: 10.0 }, theme.elevation.raised),
+            (vec2(200.0, 90.0), Corners::all(10.0), offset),
+            (vec2(20.0, 20.0), Corners::all(6.0), theme.elevation.raised),
+        ];
+        for scale in [1.0, 1.5, 2.0] {
+            for (size, corners, elevation) in &cases {
+                let rect = Rect::from_min_size(pos2(60.0, 60.0), *size);
+                let chrome = Chrome::recording();
+                chrome.surface(rect, *corners, theme.surface.s1, *elevation);
+                let items = chrome.take();
+                // The same items with the clip round the shadows taken out, which draws every shadow whole.
+                let whole: Vec<Decor> = items
+                    .iter()
+                    .filter(|item| !matches!(item, Decor::Clip { outside: true, .. } | Decor::Unclip))
+                    .copied()
+                    .collect();
+                let ctx = egui::Context::default();
+                let mut sprites = pinned();
+                let cut = compose(&ctx, &mut sprites, scale, &items, area).expect("a raised surface is meshes");
+                let full = compose(&ctx, &mut sprites, scale, &whole, area).expect("shadows and a fill are meshes");
+                let drawn = |shapes: &[egui::Shape]| -> f32 {
+                    shapes.iter().map(|shape| match shape {
+                        egui::Shape::Mesh(mesh) if sprites.is_page(mesh.texture_id) && mesh.vertices.iter().any(|v| v.uv != WHITE_AT) => {
+                            mesh.indices.chunks_exact(3).map(|t| {
+                                let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[t[i] as usize].pos);
+                                ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() / 2.0
+                            }).sum::<f32>()
+                        }
+                        _ => 0.0,
+                    }).sum()
+                };
+                // A surface too short for its shadow to stretch has no middle to leave out.
+                let (fewer, more) = (drawn(&cut), drawn(&full));
+                let stretched = size.x >= 200.0;
+                assert!(fewer < more || (!stretched && fewer <= more), "{scale}x {size:?}: the shadows cover {fewer} square points, and {more} whole");
+                let cut_picture = software(&cut, &sprites, area, scale);
+                let full_picture = software(&full, &sprites, area, scale);
+                let as_bytes: Vec<Color32> = full_picture
+                    .iter()
+                    .map(|p| Color32::from_rgba_premultiplied(
+                        (p[0] * 255.0).round() as u8, (p[1] * 255.0).round() as u8,
+                        (p[2] * 255.0).round() as u8, (p[3] * 255.0).round() as u8))
+                    .collect();
+                let width = (area.width() * scale).round() as usize;
+                let (most, _, worst) = difference_at(&as_bytes, &cut_picture, width);
+                assert!(most <= 0.5, "{scale}x {size:?}: against whole shadows, largest {most} {worst}");
+                // The canvas differs only along the edge of the fill, where a pixel half a pixel outside a corner's
+                // arc is under half covered by `vello_cpu` and outside `egui`'s feather, as with whole shadows.
+                let ([width, _], canvas) = super::super::canvas::Canvas::picture(area, scale, &items);
+                let (most, mean, worst) = difference_at(&canvas, &cut_picture, width);
+                assert!(most <= 128.0 && mean <= 0.1, "{scale}x {size:?}: against the canvas, largest {most} {worst}, mean {mean}");
+            }
         }
     }
 
