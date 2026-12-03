@@ -39,8 +39,11 @@ mod status;
 mod stepper;
 mod table;
 mod tile;
+mod title_bar;
+mod toast;
 mod toggle;
 mod top_nav;
+mod tree;
 
 pub use answer::{
     card_header, chat_card, chat_raised_sm, chat_well, chat_well_deep, spark_points, FileChip, Legend, LegendRow,
@@ -68,10 +71,13 @@ pub use scrollbar::Scrollbar;
 pub use select::{Select, SelectLead, SelectOutcome, SelectState, SELECT_MENU_MAX_HEIGHT};
 pub use status::{Status, StatusWell};
 pub use stepper::{Stepper, StepperOutcome, STEPPER_WIDTH};
-pub use table::{is_figure, Align, Column, Item, Stage, Table, TableOutcome, Timeline};
+pub use table::{is_figure, Align, Column, Item, Stage, Table, TableOutcome, TableState, Timeline};
 pub use tile::{Tile, TileKind};
+pub use title_bar::{button_name, TitleBar, TitleBarAction, TitleBarOutcome};
+pub use toast::{Toast, ToastKind, ToastOutcome, ToastStack, Toasts};
 pub use toggle::{DiceToggle, Segmented, SegmentedOutcome, Switch};
 pub use top_nav::{Fit, NavItem, TopNav, TopNavOutcome};
+pub use tree::{find_node, find_node_mut, refresh_checks, rollup, set_checked, visible_rows, Check, Tree, TreeEvent, TreeNode, TreeOutcome, TreeState};
 
 use egui::{Rect, Response, Sense, Vec2};
 

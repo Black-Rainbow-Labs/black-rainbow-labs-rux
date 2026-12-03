@@ -156,6 +156,42 @@ figures and aligned right, and a cell cut short instead of wrapped. Pressing a h
 in `TableOutcome::sort`. The order of the rows is the caller's. `is_figure(cell)` is how a cell is judged
 to be a number, which decides its face.
 
+### Chosen rows and large tables
+
+![The Table Rows story in the dark theme: a table with a chosen row, and a table of a million rows](../images/table-rows/dark-neumorphic.png)
+
+<details><summary>The Table Rows story in the light theme</summary>
+
+![The Table Rows story in the light theme](../images/table-rows/light-neumorphic.png)
+
+</details>
+
+```rust
+// `self.rows_state` is a `TableState`. It belongs to the application.
+let table = Table::new(id, &columns, &rows).row_height(28.0).selected(self.rows_state.selected);
+let outcome = table.show(rux, rect);
+self.rows_state.apply(&outcome);   // a press on a row chooses it
+
+// A million rows: the cells of a row are made only when that row is drawn.
+let cells = |index: usize| vec![name_of(index), size_of(index)];
+let table = Table::lazy(id, &columns, 1_000_000, 28.0, &cells);
+let height = table.height_at(rux, 520.0);          // the whole height, to allocate in a scroll area
+table.show(rux, Rect::from_min_size(at, Vec2::new(520.0, height)));
+```
+
+| Builder | What it does |
+|---|---|
+| `.selected(Option<usize>)` | Makes the rows pressable and draws this row as chosen. The press is reported in `TableOutcome::clicked`. The choice is the caller's, kept in a `TableState` |
+| `.row_height(f32)` | Every row is this tall and one line. A cell too long for its column is cut with an ellipsis. The table then draws only the rows that overlap the clip rectangle of the `Ui` |
+| `Table::lazy(id, &columns, count, height, &cells)` | A table of `count` rows whose cells come from a function and are made only for the rows drawn |
+
+`TableState::apply(&outcome)` chooses the row a press landed on and leaves the choice alone in a frame with
+no press. `TableOutcome::rows_drawn` says how many rows were drawn. A test in `crates/rux/tests/draw.rs`
+draws a table of 1,000,000 rows and checks that about a screen of them are drawn, both at the top and
+scrolled millions of points down. A table without `row_height` measures and draws every row, as it always
+did, so a table that wraps its cells works as before. With a fixed row height the column widths are worked
+out from the first 64 rows.
+
 ```rust
 let items = [
     Item { time: "09:00", title: "Freeze main", text: "", stage: Stage::Done },

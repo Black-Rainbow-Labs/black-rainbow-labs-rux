@@ -8,11 +8,12 @@
 pub mod board;
 pub mod chat;
 pub mod components;
+pub mod desktop;
 pub mod foundations;
 pub mod pages;
 
 use egui::{Rect, Vec2};
-use rux::components::SelectState;
+use rux::components::{SelectState, TableState, Toasts, TreeNode, TreeState};
 use rux::layout::{Cross, Flex, Pad, Pen};
 use rux::text::Style;
 use rux::{Icon, Rux};
@@ -53,6 +54,17 @@ pub struct Demo {
     pub ticks: [bool; 3],
     /// The example page, so it keeps its own state while the storybook is used.
     pub image_creator: rux_examples::ImageCreator,
+    /// The desktop application parts (`task-3197`): the title bar, the toasts, the tree and the table.
+    pub title_maximized: bool,
+    pub title_last: String,
+    pub toasts: Toasts,
+    pub tree: Vec<TreeNode>,
+    pub tree_state: TreeState,
+    pub tree_events: String,
+    /// A tree of a hundred thousand rows, built the first time its story draws.
+    pub big_tree: Option<Vec<TreeNode>>,
+    pub big_tree_state: TreeState,
+    pub table_state: TableState,
 }
 
 impl Default for Demo {
@@ -99,6 +111,15 @@ impl Default for Demo {
                 .map(|name| (*name).to_owned())
                 .collect(),
             image_creator: rux_examples::ImageCreator::new(),
+            title_maximized: false,
+            title_last: "nothing pressed yet".to_owned(),
+            toasts: desktop::seed_toasts(),
+            tree: desktop::seed_tree(),
+            tree_state: desktop::seed_tree_state(),
+            tree_events: "nothing pressed yet".to_owned(),
+            big_tree: None,
+            big_tree_state: TreeState::default(),
+            table_state: TableState { selected: Some(2) },
         }
     }
 }
@@ -123,6 +144,7 @@ pub struct Story {
 pub fn all() -> Vec<Story> {
     let mut stories = foundations::stories();
     stories.extend(components::stories());
+    stories.extend(desktop::stories());
     stories.extend(chat::stories());
     stories.extend(board::stories());
     stories.extend(pages::stories());

@@ -65,6 +65,10 @@ rules every component keeps.
 | `StatusWell` | [Agent-Chat](agent-chat.md#status) | Chat Parts | `status.rs` | design canvas, Agent-Chat |
 | `CommandCard`, `CodeBlock`, `DiffCard`, `PermissionCard`, `ErrorCard` | [Agent-Chat](agent-chat.md#cards) | Chat Parts | `cards.rs` | design canvas, Agent-Chat |
 | `ViewSwitch`, `SprintRing`, `Lane`, `TaskCard`, `ChipButton` | [Agent-Tasks](agent-tasks.md) | Board Parts | `board.rs` | design canvas, Agent-Tasks |
+| `TitleBar` | [Title bar](title-bar.md) | Title Bar | `title_bar.rs` | task-3197 |
+| `Toasts`, `ToastStack` | [Toasts](toasts.md) | Toast | `toast.rs` | task-3197 |
+| `Tree` | [Tree](tree.md) | Tree | `tree.rs` | task-3197 |
+| `Table` chosen row, `Table::lazy`, `TableState` | [Instruments](instruments.md#chosen-rows-and-large-tables) | Table Rows | `table.rs` | task-3197 |
 
 Source paths are under `crates/rux/src/components/`. The CSS rules are in `reference/image-creator.css`.
 

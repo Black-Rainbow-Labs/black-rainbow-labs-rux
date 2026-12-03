@@ -30,6 +30,9 @@ need.
 | 12 | [Instruments](components/instruments.md) | Key caps, checkboxes, faders, meters, charts, tables and timelines, drawn as hardware |
 | 13 | [Agent-Chat parts](components/agent-chat.md) | The charts, readouts, buttons, status wells and cards Unluminous's chat pane is drawn with |
 | 14 | [Agent-Tasks parts](components/agent-tasks.md) | The view switch, sprint ring, lanes, task cards and ticket fields of Unluminous's task board |
+| 14a | [Title bar](components/title-bar.md) | `TitleBar`, the bar of a window with no operating system title bar |
+| 14b | [Toasts](components/toasts.md) | `Toasts` and `ToastStack`, notification cards stacked at a corner |
+| 14c | [Tree](components/tree.md) | `Tree`, with arrows, three state checkboxes and rows drawn only when in view |
 | 15 | [Icons](icons.md) | All 63 marks, how to draw one, and how to add one |
 | 16 | [Example pages](examples.md) | The Image Creator page, rebuilt from the components |
 

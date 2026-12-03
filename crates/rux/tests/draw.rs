@@ -608,3 +608,178 @@ fn rux_full_width(ctx: &egui::Context, label: &str) -> f32 {
     let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
     rux::text::measure(&painter, rux::Style::sans(12.5).semibold(), label).x
 }
+
+/// The title bar, the toasts, the tree and the table's chosen row and fixed row height (`task-3197`).
+fn every_oblivion_part(rux: &mut rux::Rux<'_>) {
+    use rux::components::{
+        Check, Column, Table, Toast, ToastKind, ToastStack, Toasts, TitleBar, Tree, TreeNode, TreeState,
+    };
+    let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, h));
+    rux.ground(at(0.0, 0.0, 1440.0, 900.0));
+
+    let bar = TitleBar::new("Oblivion").icon(Icon::Database);
+    let size = bar.measure(rux);
+    bar.show(rux, at(0.0, 0.0, 700.0_f32.max(size.x), size.y));
+    TitleBar::new("A title long enough that it has to be cut short by the three buttons").maximized(true)
+        .show(rux, at(0.0, 50.0, 400.0, size.y));
+
+    let mut toasts = Toasts::new();
+    let now = Toasts::now(rux.ctx());
+    toasts.push(ToastKind::Info, "Backup started", "Copying 4,212 files to the backup drive.", now);
+    toasts.push(ToastKind::Success, "Backup finished", "", now);
+    toasts.push(ToastKind::Warning, "Drive is nearly full", "Only 2 GB are left on the backup drive.", now);
+    toasts.push_toast(Toast { id: 0, kind: ToastKind::Error, title: "Could not read a folder".into(), body: "Access is denied.\nTry again as an administrator.".into(), born: now, life: None });
+    let outcome = ToastStack::new(&mut toasts).show(rux, at(0.0, 0.0, 1440.0, 900.0), now);
+    assert!(outcome.expired.is_empty() && outcome.dismissed.is_empty());
+
+    let mut roots = vec![TreeNode::new(1, "Documents").detail("4.2 GB").with_children(vec![
+        TreeNode::new(2, "Taxes").detail("120 MB").checked(Check::Checked),
+        TreeNode::new(3, "Photos").detail("3.9 GB").lazy(),
+    ])];
+    rux::components::refresh_checks(&mut roots);
+    let mut state = TreeState::default();
+    state.expanded.insert(1);
+    state.selected = Some(2);
+    let tree = Tree::new(&roots);
+    let height = tree.height(rux, &state);
+    let outcome = tree.show(rux, at(20.0, 120.0, 360.0, height), &mut state);
+    assert_eq!(outcome.rows_drawn, 3);
+
+    let columns = [Column { label: "Name", align: rux::components::Align::Left }, Column { label: "Size", align: rux::components::Align::Right }];
+    let rows: Vec<Vec<String>> = (0..8).map(|i| vec![format!("file {i}"), format!("{} KB", i * 12)]).collect();
+    let table = Table::new(egui::Id::new("fixed-table"), &columns, &rows).row_height(28.0).selected(Some(3));
+    let height = table.height_at(rux, 360.0);
+    let outcome = table.show(rux, at(420.0, 120.0, 360.0, height));
+    assert_eq!(outcome.rows_drawn, 8);
+}
+
+#[test]
+fn the_title_bar_toasts_tree_and_table_draw_in_both_themes_on_both_screens() {
+    for theme in ["dark-neumorphic", "light-neumorphic", "dark-glass"] {
+        for screen in [desktop(), phone()] {
+            drawn(screen, theme, every_oblivion_part);
+        }
+    }
+}
+
+/// A table of a million rows draws about a screen of them, because it works out which rows overlap the
+/// clip rectangle and visits only those. It also draws about a screen when the table is scrolled so far
+/// that its first row is millions of points above the window.
+#[test]
+fn a_table_of_a_million_rows_draws_only_the_rows_that_can_be_seen() {
+    use rux::components::{Align, Column, Table};
+    let columns = [Column { label: "Name", align: Align::Left }, Column { label: "Size", align: Align::Right }];
+    let made = std::cell::Cell::new(0_usize);
+    let cells = |index: usize| {
+        made.set(made.get() + 1);
+        vec![format!("file {index}"), format!("{} KB", index % 977)]
+    };
+    for scrolled in [0.0_f32, -14_000_000.0] {
+        made.set(0);
+        let drawn_rows = std::cell::Cell::new(usize::MAX);
+        drawn(desktop(), "dark-neumorphic", |rux| {
+            let table = Table::lazy(egui::Id::new("million"), &columns, 1_000_000, 28.0, &cells);
+            let height = table.height_at(rux, 600.0);
+            assert!(height > 27_000_000.0, "the table is allocated its whole height: {height}");
+            let rect = Rect::from_min_size(egui::pos2(20.0, scrolled), Vec2::new(600.0, height));
+            drawn_rows.set(table.selected(Some(5)).show(rux, rect).rows_drawn);
+        });
+        // The ui's clip rectangle is the 1440 by 900 screen, which holds at most 33 rows of 28 points.
+        assert!(drawn_rows.get() <= 40, "scrolled {scrolled}: drew {} rows", drawn_rows.get());
+        if scrolled == 0.0 {
+            assert!(drawn_rows.get() >= 25, "the screen is full of rows: {}", drawn_rows.get());
+        }
+        // `drawn` runs the body once, and the cells are made for the rows drawn and the width sample only.
+        assert!(made.get() <= 40 + 64 * 2 + 8, "scrolled {scrolled}: made the cells of {} rows", made.get());
+    }
+}
+
+/// A tree of a hundred thousand open rows draws only the rows inside the clip rectangle.
+#[test]
+fn a_tree_of_a_hundred_thousand_rows_draws_only_the_rows_that_can_be_seen() {
+    use rux::components::{Tree, TreeNode, TreeState};
+    let roots: Vec<TreeNode> = (0..100_u64)
+        .map(|folder| {
+            let children = (0..1000_u64).map(|file| TreeNode::new(1 + folder * 2000 + 1 + file, "file.bin").detail("12 KB")).collect();
+            TreeNode::new(1 + folder * 2000, "folder").with_children(children)
+        })
+        .collect();
+    let mut state = TreeState::default();
+    for folder in 0..100_u64 {
+        state.expanded.insert(1 + folder * 2000);
+    }
+    assert_eq!(rux::components::visible_rows(&roots, &state), 100_100);
+    let counted = std::cell::Cell::new(usize::MAX);
+    drawn(desktop(), "light-neumorphic", |rux| {
+        let tree = Tree::new(&roots);
+        let height = tree.height(rux, &state);
+        assert!(height > 2_800_000.0);
+        let rect = Rect::from_min_size(egui::pos2(20.0, 0.0), Vec2::new(600.0, height));
+        counted.set(tree.show(rux, rect, &mut state).rows_drawn);
+    });
+    assert!((25..=40).contains(&counted.get()), "drew {} rows", counted.get());
+}
+
+/// Press and release the primary button at `at` over three frames, running `body` each frame, and answer
+/// what `body` returned on the frame the button came up.
+fn clicked_at<T>(at: egui::Pos2, mut body: impl FnMut(&mut rux::Rux<'_>) -> T) -> T {
+    let ctx = egui::Context::default();
+    rux::text::install(&ctx);
+    let state = RuxState::new(Theme::named("dark-neumorphic").expect("a theme"));
+    state.set_screen(desktop());
+    let button = |pressed: bool| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let frames = [vec![], vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerMoved(at), button(true)], vec![button(false)]];
+    let mut last = None;
+    for (index, events) in frames.into_iter().enumerate() {
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(egui::pos2(0.0, 0.0), desktop().size));
+        input.time = Some(index as f64 * 0.05);
+        input.events = events;
+        let mut output = ctx.run_ui(input, |ui| {
+            let area = ui.max_rect();
+            rux::layer(ui, &state, egui::Id::new("click"), area, |rux| last = Some(body(rux)));
+        });
+        output.textures_delta.clear();
+    }
+    last.expect("a frame ran")
+}
+
+#[test]
+fn pressing_a_tree_checkbox_arrow_and_row_reports_each_of_them() {
+    use rux::components::{Check, Tree, TreeEvent, TreeNode, TreeState};
+    let roots = vec![TreeNode::new(7, "Documents").with_children(vec![TreeNode::new(8, "Taxes")])];
+    let at = |x: f32| egui::pos2(x, 14.0);
+    // Depth zero: the row starts at 20, the arrow is 28 to 46, the checkbox 48 to 64, the label after it.
+    for (x, expected) in [
+        (37.0, TreeEvent::Toggled { id: 7, open: true }),
+        (56.0, TreeEvent::CheckChanged { id: 7, check: Check::Checked }),
+        (200.0, TreeEvent::Selected { id: 7 }),
+    ] {
+        let mut state = TreeState::default();
+        let outcome = clicked_at(at(x), |rux| {
+            let tree = Tree::new(&roots);
+            let rect = Rect::from_min_size(egui::pos2(20.0, 0.0), Vec2::new(400.0, tree.height(rux, &state)));
+            tree.show(rux, rect, &mut state)
+        });
+        assert_eq!(outcome.events, vec![expected], "a press at x {x}");
+    }
+}
+
+#[test]
+fn pressing_a_row_of_a_table_reports_its_index() {
+    use rux::components::{Align, Column, Table};
+    let columns = [Column { label: "Name", align: Align::Left }];
+    let rows: Vec<Vec<String>> = (0..5).map(|i| vec![format!("row {i}")]).collect();
+    // The header is 28 points, so row 2 spans 84 to 112.
+    let outcome = clicked_at(egui::pos2(100.0, 98.0), |rux| {
+        let table = Table::new(egui::Id::new("press"), &columns, &rows).row_height(28.0).selected(None);
+        let rect = Rect::from_min_size(egui::pos2(20.0, 0.0), Vec2::new(300.0, table.height_at(rux, 300.0)));
+        table.show(rux, rect)
+    });
+    assert_eq!(outcome.clicked, Some(2));
+}
