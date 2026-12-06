@@ -174,8 +174,8 @@ impl Theme {
 
     /// Every theme that ships, in the order the storybook lists them.
     pub fn all() -> &'static [&'static Theme] {
-        static ALL: OnceLock<[&'static Theme; 2]> = OnceLock::new();
-        ALL.get_or_init(|| [light(), dark()])
+        static ALL: OnceLock<[&'static Theme; 4]> = OnceLock::new();
+        ALL.get_or_init(|| [light(), dark(), unluminous_dark(), unluminous_light()])
     }
 
     /// The theme with this name, or `None`.
@@ -277,6 +277,47 @@ pub fn light() -> &'static Theme {
 
 /// The dark neumorphic theme: ai-service's incognito mode.
 ///
+/// Unluminous's default dark theme: `dark-neumorphic` retoned with the surfaces, ink and accent of
+/// Unluminous's `Palette::UNLUMINOUS_DARK`, the way Unluminous's own `theme::retoned_rux` makes it.
+///
+/// Oblivion `task-3255`, for an application that wants to look like Unluminous. The page is Unluminous's
+/// editor (`#1A1F26`), the lane its explorer (`#1F232A`), a card its code panel (`#232933`) and a well its
+/// filter box (`#1D212A`). The shadow pair is the card lifted a little towards white and the page taken
+/// towards black, which is how Unluminous makes it.
+pub fn unluminous_dark() -> &'static Theme {
+    static THEME: OnceLock<Theme> = OnceLock::new();
+    THEME.get_or_init(|| {
+        let (page, lane, card, well) = (rgb(0x1A1F26), rgb(0x1F232A), rgb(0x232933), rgb(0x1D212A));
+        let shadow = ShadowTones { light: toward(card, Color32::WHITE, 0.06), dark: toward(page, Color32::BLACK, 0.45), darker: toward(page, Color32::BLACK, 0.65) };
+        let ink = Ink { i900: rgb(0xFFFFFF), i700: rgb(0xE8EBF1), i500: rgb(0xC8CEDB), i400: rgb(0x8B93A3), i300: rgb(0x78808F), i200: toward(rgb(0x78808F), lane, 0.5) };
+        let surface = Surfaces { s0: page, s1: lane, s2: card, s3: toward(card, Color32::WHITE, 0.04), sunken: well };
+        let mut theme = dark().retoned("unluminous-dark", surface, shadow, ink, rgb(0x489FF8));
+        theme.label = "Unluminous Dark";
+        theme
+    })
+}
+
+/// Unluminous's light theme: `light-neumorphic` retoned with `Palette::UNLUMINOUS_LIGHT`'s surfaces, ink
+/// and accent, keeping `light-neumorphic`'s shadow pair as Unluminous does.
+pub fn unluminous_light() -> &'static Theme {
+    static THEME: OnceLock<Theme> = OnceLock::new();
+    THEME.get_or_init(|| {
+        let (page, lane, card, well) = (rgb(0xF1F3F7), rgb(0xE9ECF1), rgb(0xFFFFFF), rgb(0xE8EBF0));
+        let ink = Ink { i900: rgb(0x10151C), i700: rgb(0x1E2530), i500: rgb(0x343D4B), i400: rgb(0x5A6575), i300: rgb(0x747E8D), i200: toward(rgb(0x747E8D), lane, 0.5) };
+        let surface = Surfaces { s0: page, s1: lane, s2: card, s3: card, sunken: well };
+        let base = light();
+        let mut theme = base.retoned("unluminous-light", surface, base.shadow, ink, rgb(0x2A63F0));
+        theme.label = "Unluminous Light";
+        theme
+    })
+}
+
+/// `from` moved `amount` of the way to `to`, channel by channel.
+fn toward(from: Color32, to: Color32, amount: f32) -> Color32 {
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * amount).round() as u8;
+    Color32::from_rgb(mix(from.r(), to.r()), mix(from.g(), to.g()), mix(from.b(), to.b()))
+}
+
 /// `reference/incognito-theme.css` over `reference/neumorphic-tokens.css`. **The recipes are
 /// identical** — only the values differ — which is the property this whole module exists to keep.
 ///
@@ -543,7 +584,9 @@ mod tests {
     fn a_theme_is_found_by_name_and_an_unknown_one_is_refused() {
         assert_eq!(Theme::named("dark-neumorphic").unwrap().label, "Dark Neumorphic");
         assert!(Theme::named("solarized").is_none());
-        assert_eq!(Theme::names(), vec!["light-neumorphic", "dark-neumorphic"]);
+        assert_eq!(Theme::names(), vec!["light-neumorphic", "dark-neumorphic", "unluminous-dark", "unluminous-light"]);
+        assert_eq!(Theme::named("unluminous-dark").unwrap().surface.s1, rgb(0x1F232A));
+        assert_eq!(Theme::named("unluminous-dark").unwrap().accent.blue, rgb(0x489FF8));
     }
 
     #[test]

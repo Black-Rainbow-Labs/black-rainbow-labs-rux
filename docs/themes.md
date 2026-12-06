@@ -25,6 +25,8 @@ Nothing has to be cleared by hand.
 |---|---|---|
 | `light-neumorphic` | Light Neumorphic | `reference/neumorphic-tokens.css`, which is ai-service's normal mode |
 | `dark-neumorphic` | Dark Neumorphic | the same file with `reference/incognito-theme.css` applied over it, which is ai-service's incognito mode |
+| `unluminous-dark` | Unluminous Dark | `dark-neumorphic` retoned with Unluminous's default dark palette (Oblivion task-3255) |
+| `unluminous-light` | Unluminous Light | `light-neumorphic` retoned with Unluminous's default light palette (Oblivion task-3255) |
 
 ## A theme cannot add a name
 

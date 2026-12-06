@@ -30,6 +30,9 @@ rules every component keeps.
 <td><a href="../icons.md"><img src="../images/icons/dark-neumorphic.png" alt="Icons"></a><br><b><a href="../icons.md">Icons</a></b><br>63 marks</td>
 <td><a href="../examples.md"><img src="../images/image-creator/dark-neumorphic.png" alt="Example pages"></a><br><b><a href="../examples.md">Example pages</a></b><br>The Image Creator page</td>
 </tr>
+<tr>
+<td><a href="unluminous-kit.md"><img src="../images/unluminous-kit/dark-neumorphic.png" alt="Unluminous kit"></a><br><b><a href="unluminous-kit.md">Unluminous kit</a></b><br>PromptBox, Transcript, Markdown, ToolRuns, Tabs, SideNav, SettingsCard</td>
+</tr>
 </table>
 
 ## Every component
@@ -69,6 +72,11 @@ rules every component keeps.
 | `Toasts`, `ToastStack` | [Toasts](toasts.md) | Toast | `toast.rs` | task-3197 |
 | `Tree` | [Tree](tree.md) | Tree | `tree.rs` | task-3197 |
 | `Table` chosen row, `Table::lazy`, `TableState` | [Instruments](instruments.md#chosen-rows-and-large-tables) | Table Rows | `table.rs` | task-3197 |
+| `PromptBox`, `Transcript`, `UserBubble`, `AgentHeader`, `ToolRuns`, `ChatNotice` | [Unluminous kit](unluminous-kit.md) | Unluminous Kit | `chat.rs` | Unluminous `components/agent_chat/` |
+| `Markdown` | [Unluminous kit](unluminous-kit.md#markdown) | Unluminous Kit | `markdown.rs` | Unluminous `markdown_text.rs` |
+| `Tabs` | [Unluminous kit](unluminous-kit.md#tabs) | Unluminous Kit | `tabs.rs` | Unluminous `file_tabs.rs` |
+| `SideNav` | [Unluminous kit](unluminous-kit.md#sidenav) | Unluminous Kit | `side_nav.rs` | Unluminous `settings_dialog.rs` |
+| `SettingsCard`, `SettingRow` | [Unluminous kit](unluminous-kit.md#settingscard-and-settingrow) | Unluminous Kit | `settings_card.rs` | Unluminous `settings_kit.rs` |
 
 Source paths are under `crates/rux/src/components/`. The CSS rules are in `reference/image-creator.css`.
 

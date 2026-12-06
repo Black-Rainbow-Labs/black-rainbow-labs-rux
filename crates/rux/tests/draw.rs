@@ -783,3 +783,109 @@ fn pressing_a_row_of_a_table_reports_its_index() {
     });
     assert_eq!(outcome.clicked, Some(2));
 }
+
+/// The parts Oblivion took from Unluminous (Oblivion `task-3255`): the agent chat, the tabs, the side list
+/// and the settings card, with a transcript scrolled so some of its cards are cut by its clip.
+fn every_unluminous_part(rux: &mut rux::Rux<'_>) {
+    use rux::components::{
+        AgentHeader, ChatNotice, Markdown, NavEntry, NoticeKind, PromptBox, SettingRow, SettingsCard, SideNav, Tab, Tabs,
+        ToolRun, ToolRuns, ToolState, Transcript, TranscriptState, UserBubble,
+    };
+    let at = |y: f32, w: f32, h: f32| Rect::from_min_size(egui::pos2(20.0, y), Vec2::new(w, h));
+    rux.ground(Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(420.0, 1400.0)));
+    let mut prompt = "first line\nsecond line\nthird".to_owned();
+    let height = PromptBox::new(&mut prompt).height(rux, 360.0);
+    PromptBox::new(&mut prompt).hint("Ask").show(rux, at(20.0, 360.0, height));
+    PromptBox::new(&mut String::new()).hint("Ask").busy(true).show(rux, at(120.0, 360.0, 60.0));
+    let mut state = TranscriptState { offset: 80.0, content: 900.0, follow: false };
+    Transcript::new(&mut state).show(rux, at(200.0, 360.0, 300.0), |rux, page, _| {
+        let mut y = page.top();
+        UserBubble::new("Back up my code every night").show(rux, Rect::from_min_size(egui::pos2(page.left(), y), Vec2::new(page.width(), 40.0)));
+        y += 50.0;
+        AgentHeader::new("claude").time("working").working(true).show(rux, Rect::from_min_size(egui::pos2(page.left(), y), Vec2::new(page.width(), 34.0)));
+        y += 40.0;
+        let runs = [ToolRun { name: "plans".into(), state: ToolState::Running, took_ms: None }, ToolRun { name: "run".into(), state: ToolState::Failed, took_ms: Some(1200) }];
+        let strip = ToolRuns::new(&runs).open(true);
+        let height = strip.height();
+        strip.show(rux, Rect::from_min_size(egui::pos2(page.left(), y), Vec2::new(page.width(), height)));
+        y += height + 10.0;
+        let source = "# Plan\n\n**Dev** and `code`\n\n- a\n  - b\n1. c\n\n```\nfn main() {}\n```\n\n> quote\n\n---\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n[link](https://example.com)";
+        let markdown = Markdown::new(source);
+        let height = markdown.height(rux, page.width());
+        markdown.show(rux, Rect::from_min_size(egui::pos2(page.left(), y), Vec2::new(page.width(), height)));
+        y += height + 10.0;
+        for kind in [NoticeKind::Working, NoticeKind::Failed, NoticeKind::Info] {
+            let notice = ChatNotice::new(kind, "Starting claude").detail("7 s");
+            let height = notice.height(rux, page.width());
+            notice.show(rux, Rect::from_min_size(egui::pos2(page.left(), y), Vec2::new(page.width(), height)));
+            y += height + 8.0;
+        }
+        y - page.top()
+    });
+    let tabs = [Tab::new("Errors and warnings").count("0"), Tab::new("Info").count("14,036").mark(Icon::Layers)];
+    Tabs::new(&tabs, 1).show(rux, at(520.0, 360.0, 36.0));
+    let entries = [NavEntry::Caption("Backups"), NavEntry::item("Overview", Icon::Home), NavEntry::item("Plans", Icon::Docs).note("3"), NavEntry::Spacer, NavEntry::item("Settings", Icon::Settings)];
+    SideNav::new(&entries, Some(1)).show(rux, at(580.0, 200.0, 260.0));
+    let inner = SettingsCard::new("Window").note("running").show(rux, at(860.0, 360.0, SettingsCard::height_for(120.0)));
+    SettingRow::new("Start with Windows").description("The agent starts when you sign in.").show(rux, inner);
+}
+
+#[test]
+fn every_unluminous_part_draws_in_every_theme_on_both_screens() {
+    for theme in ["light-neumorphic", "dark-neumorphic", "unluminous-dark", "unluminous-light"] {
+        drawn(desktop(), theme, every_unluminous_part);
+        drawn(phone(), theme, every_unluminous_part);
+    }
+}
+
+/// A transcript clips the surfaces drawn in it to its own rectangle (Oblivion `task-3255`). `Ui::set_clip_rect`
+/// does not reach rux's chrome, so before this a bubble scrolled past the top of a conversation was drawn over
+/// whatever was above it.
+#[test]
+fn a_transcript_clips_the_surfaces_drawn_in_it() {
+    use rux::components::{Transcript, TranscriptState, UserBubble};
+    let ctx = egui::Context::default();
+    rux::text::install(&ctx);
+    let state = RuxState::new(Theme::named("unluminous-dark").unwrap());
+    let chrome = rux::Chrome::recording();
+    let area = Rect::from_min_size(egui::pos2(20.0, 100.0), Vec2::new(300.0, 200.0));
+    let mut input = egui::RawInput::default();
+    input.screen_rect = Some(Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(400.0, 400.0)));
+    let mut items = Vec::new();
+    for _ in 0..2 {
+        let mut output = ctx.run_ui(input.clone(), |ui| {
+            let mut rux = rux::Rux { ui, state: &state, chrome: &chrome };
+            let mut scrolled = TranscriptState { offset: 120.0, content: 600.0, follow: false };
+            Transcript::new(&mut scrolled).show(&mut rux, area, |rux, page, _| {
+                for index in 0..6 {
+                    let row = Rect::from_min_size(egui::pos2(page.left(), page.top() + index as f32 * 100.0), Vec2::new(page.width(), 60.0));
+                    UserBubble::new("A message that has scrolled up past the top").show(rux, row);
+                }
+                600.0
+            });
+        });
+        output.textures_delta.clear();
+        items = chrome.take();
+    }
+    let clip = items.iter().position(|item| matches!(item, rux::Decor::Clip { rect, outside: false, .. } if *rect == area)).expect("the transcript clips to its rectangle");
+    // The unclip that matches it, counting the clips the surfaces inside record for their own shadows.
+    let mut depth = 0;
+    let unclip = items.iter().enumerate().skip(clip).find_map(|(index, item)| {
+        match item {
+            rux::Decor::Clip { .. } => depth += 1,
+            rux::Decor::Unclip => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+        None
+    });
+    let unclip = unclip.expect("and lets go of the clip");
+    let inside = items[clip..unclip].iter().filter(|item| matches!(item, rux::Decor::Rect { .. })).count();
+    let before = items[..clip].iter().filter(|item| matches!(item, rux::Decor::Rect { .. })).count();
+    assert!(inside >= 6, "every bubble's surface is inside the clip: {inside} of them");
+    assert_eq!(before, 0, "nothing the transcript drew is outside its clip");
+}

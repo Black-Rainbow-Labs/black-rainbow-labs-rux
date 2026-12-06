@@ -11,6 +11,7 @@ pub mod components;
 pub mod desktop;
 pub mod foundations;
 pub mod pages;
+pub mod unluminous;
 
 use egui::{Rect, Vec2};
 use rux::components::{SelectState, TableState, Toasts, TreeNode, TreeState};
@@ -65,6 +66,14 @@ pub struct Demo {
     pub big_tree: Option<Vec<TreeNode>>,
     pub big_tree_state: TreeState,
     pub table_state: TableState,
+    /// The Unluminous parts (Oblivion `task-3255`): the prompt, the transcript, the side list, the
+    /// open tool strip and the switches on the settings card.
+    pub chat_prompt: String,
+    pub transcript: rux::components::TranscriptState,
+    pub side_nav: usize,
+    pub tools_open: bool,
+    pub kit_tabs: usize,
+    pub kit_switches: [bool; 2],
 }
 
 impl Default for Demo {
@@ -120,6 +129,12 @@ impl Default for Demo {
             big_tree: None,
             big_tree_state: TreeState::default(),
             table_state: TableState { selected: Some(2) },
+            chat_prompt: String::new(),
+            transcript: rux::components::TranscriptState::default(),
+            side_nav: 1,
+            tools_open: false,
+            kit_tabs: 0,
+            kit_switches: [true, false],
         }
     }
 }
@@ -147,6 +162,7 @@ pub fn all() -> Vec<Story> {
     stories.extend(desktop::stories());
     stories.extend(chat::stories());
     stories.extend(board::stories());
+    stories.extend(unluminous::stories());
     stories.extend(pages::stories());
     stories
 }

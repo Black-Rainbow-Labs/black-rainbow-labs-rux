@@ -443,5 +443,5 @@ fn a_theme_is_named_and_an_unknown_one_is_refused_with_the_list() {
     assert!(Theme::named("light-neumorphic").is_some());
     assert!(Theme::named("dark-neumorphic").is_some());
     assert!(Theme::named("solarized").is_none());
-    assert_eq!(Theme::names(), vec!["light-neumorphic", "dark-neumorphic"]);
+    assert_eq!(Theme::names(), vec!["light-neumorphic", "dark-neumorphic", "unluminous-dark", "unluminous-light"]);
 }

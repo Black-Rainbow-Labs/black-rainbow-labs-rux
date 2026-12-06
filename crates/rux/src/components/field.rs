@@ -377,7 +377,7 @@ impl<'a> TextArea<'a> {
 /// The selection, the caret and the hint are `egui`'s to draw, and its defaults are its own blue and
 /// its own grey. Set on the `Ui` rather than on the widget because `TextEdit` reads them from the
 /// style, and put back by `egui` itself when the `Ui` ends.
-fn style_the_box(rux: &mut Rux<'_>, theme: &'static Theme) {
+pub(crate) fn style_the_box(rux: &mut Rux<'_>, theme: &'static Theme) {
     let visuals = &mut rux.ui.style_mut().visuals;
     visuals.selection.bg_fill = crate::theme::with_opacity(theme.accent.blue, 0.25);
     visuals.selection.stroke = egui::Stroke::new(1.0, theme.ink.i900);
