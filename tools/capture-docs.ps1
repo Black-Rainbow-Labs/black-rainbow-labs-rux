@@ -54,11 +54,51 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $scratch = Join-Path ([IO.Path]::GetTempPath()) "rux-capture-docs-$PID"
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 
+if (-not ('RuxDocs.Win' -as [type])) {
+Add-Type -Namespace RuxDocs -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+[StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+'@
+}
+
+# Make a window's client area Width x Height pixels, even when that is bigger than the screen.
+# Windows opens a window no bigger than the screen, so on a small screen (a PC with no monitor runs at
+# 1024x768) every picture came out narrower than the others and cut short. SWP_NOSENDCHANGING skips
+# WM_WINDOWPOSCHANGING, which is where the window is held to the screen, and PrintWindow photographs
+# the whole window whether or not it is on the screen.
+function Grow-Window {
+    param([System.Diagnostics.Process]$Process, [int]$Width, [int]$Height)
+    # The window is found again on each try, as capture-window.ps1 does: the first handle is not
+    # always the one that carries the client area, and the client area is empty until it is laid out.
+    $client = New-Object RuxDocs.Win+RECT
+    $outer = New-Object RuxDocs.Win+RECT
+    $handle = [IntPtr]::Zero
+    for ($i = 0; $i -lt 40; $i++) {
+        $found = Get-Process -Id $Process.Id -ErrorAction SilentlyContinue
+        if (-not $found) { return }
+        $handle = $found.MainWindowHandle
+        if ($handle -ne 0 -and [RuxDocs.Win]::GetClientRect($handle, [ref]$client) -and ($client.Right - $client.Left) -gt 0 -and ($client.Bottom - $client.Top) -gt 0) { break }
+        $handle = [IntPtr]::Zero
+        Start-Sleep -Milliseconds 250
+    }
+    if ($handle -eq 0) { return }
+    if (($client.Right - $client.Left) -ge $Width -and ($client.Bottom - $client.Top) -ge $Height) { return }
+    [void][RuxDocs.Win]::GetWindowRect($handle, [ref]$outer)
+    $frameX = ($outer.Right - $outer.Left) - ($client.Right - $client.Left)
+    $frameY = ($outer.Bottom - $outer.Top) - ($client.Bottom - $client.Top)
+    # SWP_NOMOVE 0x2, SWP_NOZORDER 0x4, SWP_NOACTIVATE 0x10, SWP_NOSENDCHANGING 0x400.
+    [void][RuxDocs.Win]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, $Width + $frameX, $Height + $frameY, 0x416)
+}
+
 # Open the storybook with these switches, photograph it, and close it. Answers the file, or $null.
 function Take {
     param([string[]]$Arguments, [string]$File)
     $process = Start-Process -FilePath $exe -ArgumentList $Arguments -PassThru -WorkingDirectory $root
     try {
+        $size = [array]::IndexOf($Arguments, '--size')
+        if ($size -ge 0 -and $Arguments[$size + 1] -match '^(\d+)x(\d+)$') { Grow-Window -Process $process -Width ([int]$matches[1]) -Height ([int]$matches[2]) }
         Start-Sleep -Milliseconds $SettleMs
         if ($process.HasExited) { Write-Warning "the window exited with $($process.ExitCode): $Arguments"; return $null }
         & (Join-Path $PSScriptRoot 'capture-window.ps1') -ProcessId $process.Id -Out $File | Out-Null
