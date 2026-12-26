@@ -82,7 +82,8 @@ break), bullet and numbered lists nested by indentation, fenced code in a carved
 bold, italic, inline code, struck text and links. `layout(rux, width)` lays it out once and answers its
 height, and `rux::components::markdown::paint` draws a laid out document, so a transcript can measure a
 message without laying it out twice. A pressed link is opened and reported in `MarkdownOutcome::link`.
-`rux::components::markdown::parse` answers the blocks, for a caller that wants them.
+`code_colour(ink)` draws code
+inside a line in that ink with nothing behind it, as Unluminous's own chat does. `rux::components::markdown::parse` answers the blocks, for a caller that wants them.
 
 ## Tabs
 

@@ -434,13 +434,14 @@ pub struct Markdown<'a> {
     source: &'a str,
     style: Style,
     colour: Option<Color32>,
+    code_colour: Option<Color32>,
     salt: Option<egui::Id>,
 }
 
 impl<'a> Markdown<'a> {
     /// Markdown in the chat's prose style.
     pub fn new(source: &'a str) -> Self {
-        Self { source, style: Style::PROSE, colour: None, salt: None }
+        Self { source, style: Style::PROSE, colour: None, code_colour: None, salt: None }
     }
 
     /// The style of a paragraph; headings, code and lists are worked out from it.
@@ -452,6 +453,13 @@ impl<'a> Markdown<'a> {
     /// The ink of a paragraph, when it is not the theme's `i700`.
     pub fn colour(mut self, colour: Color32) -> Self {
         self.colour = Some(colour);
+        self
+    }
+
+    /// The ink of code inside a line, drawn with nothing behind it. When not given, code is in the chat's sky
+    /// on its well. Unluminous's own chat sets it in the strongest ink (Sable `task-3790`).
+    pub fn code_colour(mut self, colour: Color32) -> Self {
+        self.code_colour = Some(colour);
         self
     }
 
@@ -468,7 +476,7 @@ impl<'a> Markdown<'a> {
     pub fn layout(&self, rux: &Rux<'_>, width: f32) -> Laid {
         let blocks = parse(self.source);
         let ink = self.colour.unwrap_or(rux.theme().ink.i700);
-        let mut writer = Writer { rux, base: self.style, ink, width: width.max(40.0), pieces: Vec::new(), y: 0.0 };
+        let mut writer = Writer { rux, base: self.style, ink, code: self.code_colour, width: width.max(40.0), pieces: Vec::new(), y: 0.0 };
         for (index, block) in blocks.iter().enumerate() {
             if index > 0 {
                 writer.y += match block {
@@ -555,6 +563,8 @@ struct Writer<'r, 'a> {
     rux: &'r Rux<'a>,
     base: Style,
     ink: Color32,
+    /// The ink of code inside a line, when it has no well behind it.
+    code: Option<Color32>,
     width: f32,
     pieces: Vec<Piece>,
     y: f32,
@@ -681,13 +691,13 @@ impl Writer<'_, '_> {
         let mut chars = 0;
         for span in spans {
             let mut format = match (span.code, span.bold) {
-                (true, _) => Style::mono((style.size - 1.0).max(9.0)).format(theme.chat.sky),
+                (true, _) => Style::mono((style.size - 1.0).max(9.0)).format(self.code.unwrap_or(theme.chat.sky)),
                 (false, true) => style.semibold().format(theme.ink.i900),
                 (false, false) => style.format(ink),
             };
             format.line_height = style.line_height.map(|m| m * style.size);
             format.italics = span.italic;
-            if span.code {
+            if span.code && self.code.is_none() {
                 format.background = theme.chat.well;
             }
             if span.struck {
