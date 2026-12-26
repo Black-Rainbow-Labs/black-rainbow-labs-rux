@@ -60,6 +60,11 @@ each of which stopped the build dead until it was found:
    an explicit `-L` into the SDK's `usr/lib`. That one flag is what stood between this box and an iOS
    binary.
 
+**An app with a C++ library in it links with LLVM's linker.** zig cannot link ONNX Runtime: it compiles
+its own libc++ for `-lc++`, which fails, and its Mach-O linker then stops on the library's relocations.
+Set `RUX_IOS_LLD` to the `rust-lld.exe` inside the Rust toolchain and `zig-ios-cc` calls that and not
+zig. Sable's `app/ios/build-ios.ps1` does this.
+
 And one more that only shows up at the end: **zig's linker does not reserve header room for the code
 signature**, the way Apple's does, so `rcodesign` stopped with `insufficient room to write code
 signature load command`. `-Wl,-headerpad_max_install_names` fixes it — a linker flag's problem wearing

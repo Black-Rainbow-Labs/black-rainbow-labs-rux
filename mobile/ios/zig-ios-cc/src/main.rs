@@ -46,6 +46,17 @@
 //! `-headerpad_max_install_names` leaves room in the Mach-O header for the code signature load command,
 //! which Apple's linker reserves and zig's does not.
 //!
+//! # LLVM's linker, for an app with a C++ library in it
+//!
+//! `RUX_IOS_LLD`, when set, is the path to Rust's own `rust-lld.exe`, and the link goes to it and not to
+//! zig. An app that links ONNX Runtime needs this. zig answers `-lc++` by compiling the libc++ it ships,
+//! which fails with `'assert.h' file not found`, and given the SDK's `libc++.tbd` instead it stops with
+//! `failed to resolve relocations and write atoms: Overflow` in most of the library's object files.
+//!
+//! lld takes the linker's own arguments, so [`lld_arguments`] turns the C compiler's into those. rustc can
+//! call lld with no shim between, but lld then reads the single backslashes in rustc's response file as
+//! escapes and finds none of the files. `IPHONEOS_DEPLOYMENT_TARGET` is the oldest iOS the app runs on.
+//!
 //! `RUX_ZIG` and `IOS_SDKROOT` are set by `build-ios.ps1`. `RUX_IOS_CC_LOG`, when set, names a file the
 //! expanded argument list is appended to — which is the only way to see what rustc actually passed.
 
@@ -53,6 +64,9 @@ use std::io::Write as _;
 use std::process::{exit, Command};
 
 fn main() {
+    if let Ok(lld) = std::env::var("RUX_IOS_LLD") {
+        link_with_lld(&lld);
+    }
     let zig = std::env::var("RUX_ZIG")
         .unwrap_or_else(|_| fail("RUX_ZIG is not set: it is the path to zig.exe"));
     let sdk = std::env::var("IOS_SDKROOT")
@@ -90,18 +104,77 @@ fn main() {
         }
     }
 
-    // Back into a response file of our own: the list is longer than a Windows command line.
-    let response = match write_response(&kept[1..]) {
+    run_linker(&zig, &["cc"], &kept[1..]);
+}
+
+/// Run the linker on the arguments and exit with its answer.
+///
+/// They go back into a response file of our own: the list is longer than a Windows command line.
+fn run_linker(program: &str, first: &[&str], args: &[String]) -> ! {
+    let response = match write_response(args) {
         Ok(path) => path,
         Err(problem) => fail(&format!("could not write the response file: {problem}")),
     };
 
-    let status = Command::new(&zig).arg("cc").arg(format!("@{response}")).status();
+    let status = Command::new(program).args(first).arg(format!("@{response}")).status();
     let _ = std::fs::remove_file(&response);
     match status {
         Ok(status) => exit(status.code().unwrap_or(1)),
-        Err(problem) => fail(&format!("could not run {zig}: {problem}")),
+        Err(problem) => fail(&format!("could not run {program}: {problem}")),
     }
+}
+
+/// Link with LLVM's Mach-O linker against the SDK, and exit with its answer.
+fn link_with_lld(lld: &str) -> ! {
+    let sdk = std::env::var("IOS_SDKROOT")
+        .unwrap_or_else(|_| fail("IOS_SDKROOT is not set: it is the path to iPhoneOS.sdk"));
+    let oldest = std::env::var("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or_else(|_| "13.0".to_owned());
+
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    let expanded = expand_response_files(&given);
+    log(&expanded);
+
+    let mut args: Vec<String> = ["-arch", "arm64", "-platform_version", "ios"].map(str::to_owned).into();
+    args.extend([oldest, sdk_version(&sdk), "-syslibroot".to_owned(), sdk]);
+    // Room for the code signature, for the reason given beside the same flag in `main`.
+    args.push("-headerpad_max_install_names".to_owned());
+    args.extend(lld_arguments(expanded));
+    args.push("-lSystem".to_owned());
+    run_linker(lld, &["-flavor", "darwin"], &args)
+}
+
+/// The linker's own arguments, out of the ones rustc wrote for a C compiler.
+///
+/// `-Wl,a,b` is how a C compiler is given `a` and `b` for the linker. `-target`, `-isysroot` and
+/// `-nodefaultlibs` are for the compiler, and `link_with_lld` says the same things in the linker's words.
+fn lld_arguments(args: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-target" | "-isysroot" => {
+                let _ = args.next();
+            }
+            "-nodefaultlibs" => {}
+            _ => match arg.strip_prefix("-Wl,") {
+                Some(inner) => out.extend(inner.split(',').map(str::to_owned)),
+                None => out.push(arg),
+            },
+        }
+    }
+    out
+}
+
+/// The SDK's version, from its `SDKSettings.json`. The linker records it in the app.
+fn sdk_version(sdk: &str) -> String {
+    let path = format!("{sdk}/SDKSettings.json");
+    let settings = std::fs::read_to_string(&path)
+        .unwrap_or_else(|problem| fail(&format!("could not read {path}: {problem}")));
+    settings
+        .split_once("\"Version\"")
+        .and_then(|(_, rest)| rest.split('"').nth(1))
+        .unwrap_or_else(|| fail(&format!("{path} has no Version")))
+        .to_owned()
 }
 
 /// Replace every `@<path>` with the arguments inside it.
